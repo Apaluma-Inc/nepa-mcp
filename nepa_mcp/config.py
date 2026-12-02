@@ -20,6 +20,13 @@ CENSUS_API_KEY=
 # EPA AQS credentials: https://aqs.epa.gov/data/api/signup
 EPA_AQS_EMAIL=
 EPA_AQS_API_KEY=
+
+# USFWS IPaC caller identification, sent as the From, X-Organization and
+# X-Project headers. IPaC has announced it will reject requests without a
+# contact email plus an organization or project: https://ipac.ecosphere.fws.gov/
+IPAC_CONTACT_EMAIL=
+IPAC_ORGANIZATION=
+IPAC_PROJECT=
 """
 
 

@@ -171,6 +171,62 @@ def _patch_post(api, monkeypatch, resources, status_code=200, extra=None):
 
 
 # ---------------------------------------------------------------------------
+# Request headers
+# ---------------------------------------------------------------------------
+
+
+IPAC_IDENTIFICATION_VARIABLES = ("IPAC_CONTACT_EMAIL", "IPAC_ORGANIZATION", "IPAC_PROJECT")
+
+
+def _capture_post(api, monkeypatch):
+    captured = {}
+
+    def fake_post(*_a, **kwargs):
+        captured.update(kwargs)
+        return _FakeResponse({"resources": _sample_resources()}, status_code=200)
+
+    monkeypatch.setattr(api.requests, "post", fake_post)
+    return captured
+
+
+class TestRequestHeaders:
+    def test_identification_headers_are_sent_when_configured(self, monkeypatch):
+        api = _load_ipac_api()
+        _patch_geometry(api, monkeypatch)
+        monkeypatch.setenv("IPAC_CONTACT_EMAIL", "person@example.test")
+        monkeypatch.setenv("IPAC_ORGANIZATION", "Example Org")
+        monkeypatch.setenv("IPAC_PROJECT", "Example Project")
+        captured = _capture_post(api, monkeypatch)
+        api.get_ipac_resources_in_roi(34.5, -106.5)
+        assert captured["headers"] == {
+            "Content-Type": "application/json",
+            "From": "person@example.test",
+            "X-Organization": "Example Org",
+            "X-Project": "Example Project",
+        }
+
+    def test_identification_headers_are_omitted_when_unset_or_blank(self, monkeypatch):
+        api = _load_ipac_api()
+        _patch_geometry(api, monkeypatch)
+        for variable in IPAC_IDENTIFICATION_VARIABLES:
+            monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv("IPAC_PROJECT", "   ")
+        captured = _capture_post(api, monkeypatch)
+        api.get_ipac_resources_in_roi(34.5, -106.5)
+        assert captured["headers"] == {"Content-Type": "application/json"}
+
+    def test_partial_identification_sends_only_configured_headers(self, monkeypatch):
+        api = _load_ipac_api()
+        _patch_geometry(api, monkeypatch)
+        for variable in IPAC_IDENTIFICATION_VARIABLES:
+            monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv("IPAC_CONTACT_EMAIL", "person@example.test")
+        captured = _capture_post(api, monkeypatch)
+        api.get_ipac_resources_in_roi(34.5, -106.5)
+        assert captured["headers"] == {"Content-Type": "application/json", "From": "person@example.test"}
+
+
+# ---------------------------------------------------------------------------
 # Species parsing
 # ---------------------------------------------------------------------------
 

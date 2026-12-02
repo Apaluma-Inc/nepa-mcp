@@ -10,6 +10,7 @@ API Documentation: https://ipac.ecosphere.fws.gov/
 from __future__ import annotations
 
 import json
+import os
 import requests
 from typing import Dict
 
@@ -29,6 +30,26 @@ def get_ipac_resources_in_roi(lat: float, lon: float, buffer_miles: float = 25.0
         Dictionary mirroring the IPaC API response with additional summary stats.
     """
     return _query_ipac_api(lat, lon, buffer_miles)
+
+
+# IPaC has announced it will reject requests that lack a ``From`` contact
+# email plus ``X-Organization`` or ``X-Project``. The values are optional
+# here and are read only from the environment, never written into code.
+IPAC_IDENTIFICATION_HEADERS = (
+    ("IPAC_CONTACT_EMAIL", "From"),
+    ("IPAC_ORGANIZATION", "X-Organization"),
+    ("IPAC_PROJECT", "X-Project"),
+)
+
+
+def _request_headers() -> Dict[str, str]:
+    """Build the IPaC request headers, adding identification headers that are configured."""
+    headers = {"Content-Type": "application/json"}
+    for variable, header in IPAC_IDENTIFICATION_HEADERS:
+        value = os.getenv(variable, "").strip()
+        if value:
+            headers[header] = value
+    return headers
 
 
 def _list_resource(container: Dict, key: str) -> list:
@@ -92,7 +113,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
         response = requests.post(
             ipac_url,
             json=ipac_request,
-            headers={"Content-Type": "application/json"},
+            headers=_request_headers(),
             timeout=55,
         )
 

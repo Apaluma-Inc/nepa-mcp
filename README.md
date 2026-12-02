@@ -168,13 +168,17 @@ complete 32-layer catalog, output behavior, provenance, and artifact storage.
 
 ## Credentials
 
-Credentials are not required to install NEPA MCP or use the other 20 servers.
-The Census and EPA AQS servers require credentials before they can return data:
+Credentials are not required to install NEPA MCP, and most servers run without
+them. The Census and EPA AQS servers require credentials before they can return
+data. The IPaC server runs without them today, but IPaC has announced it will
+reject requests that lack a `From` contact email plus an `X-Organization` or
+`X-Project` header, so set the IPaC variables before that takes effect:
 
 | Server | Environment variables |
 |---|---|
 | `census` | `CENSUS_API_KEY` |
 | `epa_aqs` | `EPA_AQS_EMAIL`, `EPA_AQS_API_KEY` |
+| `ipac` | `IPAC_CONTACT_EMAIL`, `IPAC_ORGANIZATION`, `IPAC_PROJECT` (optional today) |
 
 Set the variables in the shell or create a private per-user credential file:
 

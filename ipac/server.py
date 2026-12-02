@@ -6,6 +6,9 @@ Provides tools for querying IPaC for ESA-listed species, migratory birds,
 wetlands, critical habitat, and other Fish & Wildlife Service resources.
 
 API Documentation: https://ipac.ecosphere.fws.gov/
+
+Optional: IPAC_CONTACT_EMAIL, IPAC_ORGANIZATION and IPAC_PROJECT environment
+variables identify the caller to IPaC (From, X-Organization, X-Project headers).
 """
 
 from __future__ import annotations

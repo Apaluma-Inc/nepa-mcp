@@ -90,6 +90,9 @@ def test_registry_matches_the_public_server_inventory() -> None:
         "CENSUS_API_KEY",
         "EPA_AQS_EMAIL",
         "EPA_AQS_API_KEY",
+        "IPAC_CONTACT_EMAIL",
+        "IPAC_ORGANIZATION",
+        "IPAC_PROJECT",
     )
 
 
