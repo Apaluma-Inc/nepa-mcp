@@ -31,6 +31,22 @@ def get_ipac_resources_in_roi(lat: float, lon: float, buffer_miles: float = 25.0
     return _query_ipac_api(lat, lon, buffer_miles)
 
 
+def _list_resource(container: Dict, key: str) -> list:
+    """Return a list-valued IPaC field, treating ``null`` and absent keys as empty.
+
+    IPaC sends ``null`` for a resource family it did not query for a footprint
+    (for example ``"migbirds": null`` with ``"migbirdsQueried": false``).
+    """
+    value = container.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _dict_resource(container: Dict, key: str) -> Dict:
+    """Return a dict-valued IPaC field, treating ``null`` and absent keys as empty."""
+    value = container.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
     """
     Query USFWS IPaC (Information for Planning and Consultation) API
@@ -89,7 +105,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
 
         # Step 4: Parse and structure the response
         species_list = []
-        populations = resources.get("populationsBySid", {})
+        populations = _dict_resource(resources, "populationsBySid")
 
         for pop_id, pop_data in populations.items():
             pop = pop_data.get("population", {})
@@ -110,7 +126,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
 
         # Migratory birds - parse phenology data
         migbirds_list = []
-        for bird in resources.get("migbirds", []):
+        for bird in _list_resource(resources, "migbirds"):
             phenology = bird.get("phenologySpecies", {})
             migbirds_list.append(
                 {
@@ -131,7 +147,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
         wetlands_data = resources.get("wetlands", {})
         wetlands_items = []
         if isinstance(wetlands_data, dict):
-            wetlands_items = wetlands_data.get("items", [])
+            wetlands_items = _list_resource(wetlands_data, "items")
             # Parse wetland details
             wetlands_list = []
             for wetland in wetlands_items:
@@ -152,7 +168,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
         refuges_data = resources.get("refuges", {})
         refuges_list = []
         if isinstance(refuges_data, dict):
-            refuges_items = refuges_data.get("items", [])
+            refuges_items = _list_resource(refuges_data, "items")
             for refuge in refuges_items:
                 refuges_list.append(
                     {
@@ -165,12 +181,12 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
 
         # Field offices
         field_offices = []
-        for office in resources.get("fieldOffices", []):
+        for office in _list_resource(resources, "fieldOffices"):
             field_offices.append({"name": office.get("officeName", ""), "code": office.get("officeCode", "")})
 
         # Critical Habitat - parse and cross-reference with species data
         critical_habitat_list = []
-        crithabs = resources.get("crithabs", [])
+        crithabs = _list_resource(resources, "crithabs")
 
         for crithab in crithabs:
             pop_sid = crithab.get("populationSid", {})
@@ -215,8 +231,8 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
 
         # Marine Mammals - cross-reference with population data
         marine_mammals_list = []
-        marine_mammals = resources.get("marineMammals", [])
-        all_populations = resources.get("allReferencedPopulationsBySid", {})
+        marine_mammals = _list_resource(resources, "marineMammals")
+        all_populations = _dict_resource(resources, "allReferencedPopulationsBySid")
 
         for mm in marine_mammals:
             pop_sid = mm.get("populationSid", {})
@@ -245,7 +261,7 @@ def _query_ipac_api(lat: float, lon: float, buffer_miles: float) -> Dict:
         fish_hatcheries_data = resources.get("fishHatcheries", {})
 
         if isinstance(fish_hatcheries_data, dict):
-            hatchery_items = fish_hatcheries_data.get("items", [])
+            hatchery_items = _list_resource(fish_hatcheries_data, "items")
             for hatchery in hatchery_items:
                 fish_hatcheries_list.append(
                     {

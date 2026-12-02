@@ -235,6 +235,38 @@ class TestMigratoryBirds:
         result = api.get_ipac_resources_in_roi(34.5, -106.5)
         assert result["migbirds_count"] == 0
 
+    def test_null_migbirds_is_treated_as_empty(self, monkeypatch):
+        # IPaC answers "migbirds": null with "migbirdsQueried": false when it
+        # skips the migratory bird query for a footprint.
+        api = _load_ipac_api()
+        _patch_geometry(api, monkeypatch)
+        res = _sample_resources()
+        res["migbirds"] = None
+        res["migbirdsQueried"] = False
+        _patch_post(api, monkeypatch, res)
+        result = api.get_ipac_resources_in_roi(34.5, -106.5)
+        assert result["migbirds_count"] == 0
+        assert result["species_count"] == 2
+
+    def test_null_resource_families_do_not_crash(self, monkeypatch):
+        api = _load_ipac_api()
+        _patch_geometry(api, monkeypatch)
+        res = _sample_resources()
+        for key in ("migbirds", "crithabs", "marineMammals", "fieldOffices", "allReferencedPopulationsBySid"):
+            res[key] = None
+        for key in ("wetlands", "refuges", "fishHatcheries"):
+            res[key] = {"items": None}
+        _patch_post(api, monkeypatch, res)
+        result = api.get_ipac_resources_in_roi(34.5, -106.5)
+        assert result["species_count"] == 2
+        assert result["migbirds_count"] == 0
+        assert result["critical_habitat_count"] == 0
+        assert result["marine_mammals_count"] == 0
+        assert result["wetlands_count"] == 0
+        assert result["refuges_count"] == 0
+        assert result["fish_hatcheries_count"] == 0
+        assert result["field_offices"] == []
+
 
 # ---------------------------------------------------------------------------
 # Wetlands and refuges
