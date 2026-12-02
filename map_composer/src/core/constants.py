@@ -37,8 +37,10 @@ TRIBAL_LAYERS = {
 # =============================================================================
 
 # BLM Land Use Plans (Approved) - for conformance checks per 43 CFR 1610.5
+# BLM republished this service with a single layer (id 0, verified 2026-12-02);
+# the former layer 1 now answers "Invalid URL".
 BLM_LAND_USE_PLANS_URL = "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_Land_Use_Plans_Approved_2022/FeatureServer"
-BLM_LAND_USE_PLANS_LAYER_ID = 1
+BLM_LAND_USE_PLANS_LAYER_ID = 0
 
 # BLM Wilderness Areas - designated wilderness under the Wilderness Act
 BLM_WILDERNESS_AREAS_URL = "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_NLCS_Wilderness_Areas_Polygons/FeatureServer"
