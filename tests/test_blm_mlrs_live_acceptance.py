@@ -32,27 +32,31 @@ SERVER_DIR = ROOT / "blm_mlrs"
 RUN_LIVE = os.getenv("RUN_BLM_MLRS_LIVE") == "1"
 pytestmark = pytest.mark.skipif(not RUN_LIVE, reason="set RUN_BLM_MLRS_LIVE=1 to run live BLM acceptance")
 
+# Expected counts are a snapshot of nlsdbpubgis.blm.gov taken 2026-12-02.
 TONOPAH = {"latitude": 38.0692, "longitude": -117.2306, "buffer_miles": 25.0}
 CARLSBAD = {"latitude": 32.4207, "longitude": -104.2288, "buffer_miles": 10.0}
 DEFAULT_OPEN_DISPOSITIONS = ("Authorized", "Pending", "Interim")
-SOURCE_URLS = {
-    "Rights of Way": ("https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_LUA_ROW/FeatureServer/0"),
+NLSDB = "https://nlsdbpubgis.blm.gov/arcgis/rest/services"
+DISPOSITION_LAYERS = {"Authorized": 0, "Pending": 1, "Interim": 2, "Closed": 3}
+# Service URL plus either one layer id (every disposition in one layer) or a
+# disposition-to-layer map (one layer per disposition).
+SOURCE_LAYERS: dict[str, tuple[str, int | dict[str, int]]] = {
+    "Rights of Way": (f"{NLSDB}/Land_Use_Authorizations/Rights_of_Way_Case_Disp/MapServer", DISPOSITION_LAYERS),
     "Leases, Permits, and Easements": (
-        "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_LUA_Leases_Permits_Esmts/FeatureServer/0"
+        f"{NLSDB}/Land_Use_Authorizations/LUA_Leases_Permits_Esmts_Case_Disp/MapServer",
+        DISPOSITION_LAYERS,
     ),
-    "Locatable Plans of Operations": (
-        "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Locatable_Plans_Of_Operations/FeatureServer/0"
-    ),
-    "Locatable Notices": (
-        "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Locatable_Notices/FeatureServer/0"
-    ),
-    "Geothermal Leases": (
-        "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Geothermal_Leases/FeatureServer/0"
-    ),
-    "Oil and Gas Leases": (
-        "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Oil_and_Gas_Leases/FeatureServer/0"
-    ),
+    "Locatable Plans of Operations": (f"{NLSDB}/Solid_Minerals/Locatables_Auth_Operations/MapServer", 0),
+    "Locatable Notices": (f"{NLSDB}/Solid_Minerals/Locatables_Auth_Operations/MapServer", 1),
+    "Geothermal Leases": (f"{NLSDB}/Fluid_Minerals/Geothermal_Leases_Case_Disp/MapServer", DISPOSITION_LAYERS),
+    "Oil and Gas Leases": (f"{NLSDB}/Fluid_Minerals/Oil_Gas_Leases_Case_Disp/MapServer", DISPOSITION_LAYERS),
 }
+
+
+def _layer_url(title: str, disposition: str) -> str:
+    service_url, layers = SOURCE_LAYERS[title]
+    layer_id = layers if isinstance(layers, int) else layers[disposition]
+    return f"{service_url}/{layer_id}"
 
 
 def _load_server():
@@ -100,7 +104,7 @@ def _direct_query(layer_url: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _direct_ids_by_disposition(
-    layer_url: str,
+    title: str,
     geometry: dict[str, Any],
     dispositions: tuple[str, ...],
     additional_where: str = "1=1",
@@ -108,7 +112,7 @@ def _direct_ids_by_disposition(
     result: dict[str, list[int]] = {}
     for disposition in dispositions:
         payload = _direct_query(
-            layer_url,
+            _layer_url(title, disposition),
             {
                 "where": f"(CSE_DISP = '{disposition}') AND ({additional_where})",
                 "geometry": json.dumps(geometry),
@@ -127,21 +131,31 @@ def _direct_ids_by_disposition(
     return result
 
 
-def _direct_features(layer_url: str, object_ids: list[int], out_fields: str) -> list[dict[str, Any]]:
-    if not object_ids:
-        return []
-    payload = _direct_query(
-        layer_url,
-        {
-            "where": "1=1",
-            "objectIds": ",".join(str(object_id) for object_id in object_ids),
-            "outFields": out_fields,
-            "returnGeometry": "false",
-            "orderByFields": "OBJECTID ASC",
-        },
-    )
-    features = payload.get("features")
-    assert isinstance(features, list)
+def _direct_features(
+    title: str,
+    ids_by_disposition: dict[str, list[int]],
+    out_fields: str,
+    keep: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch features from each disposition's own layer, optionally limited to ``keep``."""
+    features: list[dict[str, Any]] = []
+    for disposition, object_ids in ids_by_disposition.items():
+        wanted = [object_id for object_id in object_ids if keep is None or object_id in keep]
+        if not wanted:
+            continue
+        payload = _direct_query(
+            _layer_url(title, disposition),
+            {
+                "where": "1=1",
+                "objectIds": ",".join(str(object_id) for object_id in wanted),
+                "outFields": out_fields,
+                "returnGeometry": "false",
+                "orderByFields": "OBJECTID ASC",
+            },
+        )
+        layer_features = payload.get("features")
+        assert isinstance(layer_features, list)
+        features.extend(layer_features)
     return features
 
 
@@ -184,12 +198,12 @@ def test_tonopah_pending_authorizations_match_direct_counts_and_pages():
     module = _load_server()
     geometry = _geometry(TONOPAH)
     direct_open = {
-        title: _direct_ids_by_disposition(SOURCE_URLS[title], geometry, DEFAULT_OPEN_DISPOSITIONS)
+        title: _direct_ids_by_disposition(title, geometry, DEFAULT_OPEN_DISPOSITIONS)
         for title in ("Rights of Way", "Leases, Permits, and Easements")
     }
     direct = {title: by_disposition["Pending"] for title, by_disposition in direct_open.items()}
     assert {title: len(object_ids) for title, object_ids in direct.items()} == {
-        "Rights of Way": 17,
+        "Rights of Way": 16,
         "Leases, Permits, and Easements": 1,
     }
 
@@ -237,19 +251,17 @@ def test_tonopah_pending_authorizations_match_direct_counts_and_pages():
         assert set(first_ids).isdisjoint(second_ids)
         assert first_ids + second_ids == direct_ids
         assert "Closed" not in first_section
-    print("Tonopah Pending: ROW=17; leases/permits/easements=1; two ID pages matched direct REST")
+    print("Tonopah Pending: ROW=16; leases/permits/easements=1; two ID pages matched direct REST")
 
 
 def test_tonopah_locatable_families_counts_and_future_expiration_match_direct():
     module = _load_server()
     geometry = _geometry(TONOPAH)
     titles = ("Locatable Plans of Operations", "Locatable Notices")
-    direct = {
-        title: _direct_ids_by_disposition(SOURCE_URLS[title], geometry, ("Authorized", "Pending")) for title in titles
-    }
+    direct = {title: _direct_ids_by_disposition(title, geometry, ("Authorized", "Pending")) for title in titles}
     assert {title: len(_combined_ids(by_disposition)) for title, by_disposition in direct.items()} == {
-        "Locatable Plans of Operations": 27,
-        "Locatable Notices": 36,
+        "Locatable Plans of Operations": 15,
+        "Locatable Notices": 25,
     }
 
     output = _call_tool(
@@ -267,8 +279,7 @@ def test_tonopah_locatable_families_counts_and_future_expiration_match_direct():
         }
         assert _source_object_ids(section) == direct_ids
 
-    notice_ids = _combined_ids(direct["Locatable Notices"])
-    notice_features = _direct_features(SOURCE_URLS["Locatable Notices"], notice_ids, "OBJECTID,EXP_DT")
+    notice_features = _direct_features("Locatable Notices", direct["Locatable Notices"], "OBJECTID,EXP_DT")
     future_notice_ids = {
         int(feature["attributes"]["OBJECTID"])
         for feature in notice_features
@@ -283,19 +294,19 @@ def test_tonopah_locatable_families_counts_and_future_expiration_match_direct():
             assert "expiration date" in record_line
             assert "[expected_future]" in record_line
             assert "[implausible_future]" not in record_line
-    print("Tonopah locatable operations: plans=27; notices=36; dispositions and future dates matched")
+    print("Tonopah locatable operations: plans=15; notices=25; dispositions and future dates matched")
 
 
 def test_carlsbad_oil_gas_count_and_first_page_match_direct():
     module = _load_server()
     geometry = _geometry(CARLSBAD)
     direct_by_disposition = _direct_ids_by_disposition(
-        SOURCE_URLS["Oil and Gas Leases"],
+        "Oil and Gas Leases",
         geometry,
         DEFAULT_OPEN_DISPOSITIONS,
     )
     direct_ids = _combined_ids(direct_by_disposition)
-    assert len(direct_ids) == 272
+    assert len(direct_ids) == 273
 
     output = _call_tool(
         module,
@@ -315,16 +326,14 @@ def test_carlsbad_oil_gas_count_and_first_page_match_direct():
     }
     assert _source_object_ids(section) == direct_ids[:25]
     assert "Pagination: has_more=true | next_result_offset=25" in section
-    print("Carlsbad oil and gas leases: total=272; first 25 object IDs matched direct REST")
+    print("Carlsbad oil and gas leases: total=273; first 25 object IDs matched direct REST")
 
 
 def test_tonopah_energy_families_and_future_expirations_match_direct():
     module = _load_server()
     geometry = _geometry(TONOPAH)
     titles = ("Geothermal Leases", "Oil and Gas Leases")
-    direct = {
-        title: _direct_ids_by_disposition(SOURCE_URLS[title], geometry, DEFAULT_OPEN_DISPOSITIONS) for title in titles
-    }
+    direct = {title: _direct_ids_by_disposition(title, geometry, DEFAULT_OPEN_DISPOSITIONS) for title in titles}
     output = _call_tool(
         module,
         "get_blm_mlrs_energy_leases_in_roi",
@@ -342,9 +351,10 @@ def test_tonopah_energy_families_and_future_expirations_match_direct():
     assert _source_count(geothermal_section) > 0
     geothermal_ids = _combined_ids(direct["Geothermal Leases"])
     geothermal_features = _direct_features(
-        SOURCE_URLS["Geothermal Leases"],
-        geothermal_ids[:100],
+        "Geothermal Leases",
+        direct["Geothermal Leases"],
         "OBJECTID,EXP_DT",
+        keep=set(geothermal_ids[:100]),
     )
     future_lease_ids = {
         int(feature["attributes"]["OBJECTID"])
@@ -368,7 +378,7 @@ def test_tool_specific_product_family_and_commodity_filters_match_direct():
 
     product_where = "(UPPER(BLM_PROD) LIKE '%SOLAR%' OR UPPER(BLM_PROD) LIKE '%WIND%')"
     direct_row = _direct_ids_by_disposition(
-        SOURCE_URLS["Rights of Way"],
+        "Rights of Way",
         geometry,
         DEFAULT_OPEN_DISPOSITIONS,
         product_where,
@@ -388,7 +398,7 @@ def test_tool_specific_product_family_and_commodity_filters_match_direct():
 
     commodity_where = "UPPER(CMMDTY) LIKE '%LITHIUM%'"
     direct_notices = _direct_ids_by_disposition(
-        SOURCE_URLS["Locatable Notices"],
+        "Locatable Notices",
         geometry,
         ("Authorized", "Pending"),
         commodity_where,
@@ -408,7 +418,7 @@ def test_tool_specific_product_family_and_commodity_filters_match_direct():
     assert "Locatable Plans of Operations" not in operations_output
 
     direct_geothermal = _direct_ids_by_disposition(
-        SOURCE_URLS["Geothermal Leases"],
+        "Geothermal Leases",
         geometry,
         DEFAULT_OPEN_DISPOSITIONS,
         "UPPER(CMMDTY) LIKE '%GEOTHERMAL%'",

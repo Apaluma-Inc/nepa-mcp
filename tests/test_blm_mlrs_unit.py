@@ -52,10 +52,7 @@ def _attrs(serial: str = "NVNV106037549", **overrides):
         "ADMIN_STATE": "NV",
         "GEO_STATE": "NV",
         "RCRD_ACRS": 2094.27,
-        "SRC": "MIGRATE",
         "QLTY": "8.3: Map to entire section Freeform (RENDER)",
-        "Created": 1687444870000,
-        "Modified": 1787321142000,
         "CSE_JURIS_DESC": "Tonopah Field Office",
     }
     values.update(overrides)
@@ -220,14 +217,22 @@ def test_default_authorization_page_prioritizes_pending_then_interim(monkeypatch
             return [10]
         return []
 
-    captured = {}
+    fetched: list[tuple[int, str]] = []
+    dispositions_by_object_id = {30: "Pending", 20: "Interim", 10: "Authorized"}
 
-    def query_features(*_args, **kwargs):
-        captured["objectIds"] = kwargs["extra_params"]["objectIds"]
+    def query_features(_service_url, layer_id, *_args, **kwargs):
+        object_ids = kwargs["extra_params"]["objectIds"]
+        fetched.append((layer_id, object_ids))
         return ArcGISFeatureQueryResult(
             features=[
-                {"attributes": _attrs("NVNV000000030", OBJECTID=30, CSE_DISP="Pending")},
-                {"attributes": _attrs("NVNV000000020", OBJECTID=20, CSE_DISP="Interim")},
+                {
+                    "attributes": _attrs(
+                        f"NVNV{object_id:09d}",
+                        OBJECTID=object_id,
+                        CSE_DISP=dispositions_by_object_id[object_id],
+                    )
+                }
+                for object_id in (int(value) for value in object_ids.split(","))
             ],
             warnings=[],
         )
@@ -244,7 +249,8 @@ def test_default_authorization_page_prioritizes_pending_then_interim(monkeypatch
         prefer_pending_interim=True,
     )
 
-    assert captured["objectIds"] == "30,20"
+    # Rights of way are disposition-split: Pending is layer 1, Interim is layer 2.
+    assert fetched == [(1, "30"), (2, "20")]
     assert result["selected_object_ids"] == [30, 20]
     assert result["retrieval_status"] == "ok"
     assert result["listing_complete"] is False
@@ -256,8 +262,8 @@ def test_tool_specific_filters_select_sources_and_build_bounded_where(monkeypatc
     monkeypatch.setattr(api.ArcGISService, "create_roi_buffer", lambda *_a, **_k: SIMPLE_GEOMETRY)
     calls = []
 
-    def query_object_ids(service_url, *_args, **kwargs):
-        calls.append((service_url, kwargs["where"]))
+    def query_object_ids(service_url, layer_id, *_args, **kwargs):
+        calls.append((service_url, layer_id, kwargs["where"]))
         return []
 
     monkeypatch.setattr(api.ArcGISService, "query_object_ids", query_object_ids)
@@ -269,9 +275,89 @@ def test_tool_specific_filters_select_sources_and_build_bounded_where(monkeypatc
         commodity_filter="Lithium",
     )
     assert len(calls) == 1
-    assert calls[0][0] == api.MLRS_LOCATABLE_NOTICES_URL
-    assert "UPPER(CMMDTY) LIKE '%LITHIUM%'" in calls[0][1]
+    assert calls[0][:2] == (api.MLRS_LOCATABLE_OPERATIONS_URL, api.MLRS_LOCATABLE_NOTICES_LAYER_ID)
+    assert "UPPER(CMMDTY) LIKE '%LITHIUM%'" in calls[0][2]
     assert result["source_counts_by_family"] == {"locatable_notice": 0}
+
+
+def test_disposition_split_sources_fetch_each_page_slice_from_its_own_layer(monkeypatch):
+    api = _load_api()
+    id_calls: list[tuple[str, int, str]] = []
+    feature_calls: list[tuple[str, int, str]] = []
+    dispositions_by_layer = {0: "Authorized", 1: "Pending"}
+
+    def query_object_ids(service_url, layer_id, *_args, **kwargs):
+        id_calls.append((service_url, layer_id, kwargs["where"]))
+        return [layer_id * 100 + 1, layer_id * 100 + 2]
+
+    def query_features(service_url, layer_id, *_args, **kwargs):
+        object_ids = kwargs["extra_params"]["objectIds"]
+        feature_calls.append((service_url, layer_id, object_ids))
+        return ArcGISFeatureQueryResult(
+            features=[
+                {
+                    "attributes": _attrs(
+                        f"NVNV{object_id:09d}",
+                        OBJECTID=object_id,
+                        CSE_DISP=dispositions_by_layer[layer_id],
+                    )
+                }
+                for object_id in (int(value) for value in object_ids.split(","))
+            ],
+            warnings=[],
+            truncated=False,
+        )
+
+    monkeypatch.setattr(api.ArcGISService, "query_object_ids", query_object_ids)
+    monkeypatch.setattr(api.ArcGISService, "query_features", query_features)
+
+    result = api._query_source(
+        api.ROW_SOURCE,
+        geometry=SIMPLE_GEOMETRY,
+        max_results=10,
+        result_offset=0,
+        source_dispositions=("Authorized", "Pending"),
+        where="1=1",
+    )
+    assert [(layer_id, where) for _url, layer_id, where in id_calls] == [
+        (0, "(CSE_DISP = 'Authorized')"),
+        (1, "(CSE_DISP = 'Pending')"),
+    ]
+    assert feature_calls == [(api.MLRS_ROW_URL, 0, "1,2"), (api.MLRS_ROW_URL, 1, "101,102")]
+    assert result["selected_object_ids"] == [1, 2, 101, 102]
+    assert result["matching_counts_by_disposition"] == {"Authorized": 2, "Pending": 2}
+    assert result["returned_counts_by_disposition"] == {"Authorized": 2, "Pending": 2}
+    assert result["source_endpoint"] == api.MLRS_ROW_URL
+    assert result["retrieval_status"] == "ok"
+    assert result["listing_complete"] is True
+
+    id_calls.clear()
+    feature_calls.clear()
+    result = api._query_source(
+        api.LOCATABLE_NOTICE_SOURCE,
+        geometry=SIMPLE_GEOMETRY,
+        max_results=10,
+        result_offset=0,
+        source_dispositions=("Authorized", "Pending"),
+        where="1=1",
+    )
+    # Locatable notices keep every disposition in one layer: both ID queries hit
+    # layer 1 and the page is fetched in one call.
+    assert [layer_id for _url, layer_id, _where in id_calls] == [1, 1]
+    assert feature_calls == [(api.MLRS_LOCATABLE_OPERATIONS_URL, 1, "101,102")]
+    assert result["selected_object_ids"] == [101, 102]
+    assert result["source_endpoint"] == f"{api.MLRS_LOCATABLE_OPERATIONS_URL}/1"
+    assert result["retrieval_status"] == "ok"
+
+
+def test_source_spec_rejects_ambiguous_layer_configuration():
+    api = _load_api()
+    with pytest.raises(ValueError):
+        api.SourceSpec(key="x", title="X", record_role="authorization", service_url="https://example", fields=())
+    with pytest.raises(ValueError):
+        api.ROW_SOURCE.layer_id_for("Withdrawn")
+    assert api.ROW_SOURCE.layer_id_for("Closed") == 3
+    assert api.LOCATABLE_PLAN_SOURCE.layer_id_for("Closed") == 0
 
 
 def test_formatter_keeps_unavailable_distinct_from_empty():

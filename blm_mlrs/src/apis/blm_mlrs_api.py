@@ -1,9 +1,10 @@
 """Read-only screening utilities for BLM Mineral & Land Records System data.
 
-The public MLRS/NLSDB ArcGIS services geospatially represent case records from
-legal land descriptions.  Their polygons are screening geometries, not surveys
-or legal determinations.  This adapter preserves each source family's status
-vocabulary and returns bounded, independently paginated source pages.
+The public MLRS/NLSDB ArcGIS services on ``nlsdbpubgis.blm.gov`` geospatially
+represent case records from legal land descriptions.  Their polygons are
+screening geometries, not surveys or legal determinations.  This adapter
+preserves each source family's status vocabulary and returns bounded,
+independently paginated source pages.
 """
 
 from __future__ import annotations
@@ -23,10 +24,10 @@ from src.core.constants import (
     AUTHORIZATION_DISPOSITIONS,
     BLM_MLRS_REPORTS_URL,
     BLM_MLRS_RESEARCH_MAP_URL,
+    CASE_DISPOSITION_LAYER_IDS,
     DEFAULT_OPEN_DISPOSITIONS,
     ENERGY_LEASE_FAMILIES,
     ENERGY_LEASE_FIELDS,
-    HUB_LAYER_ID,
     LAND_USE_FIELDS,
     LAND_USE_FAMILIES,
     LAND_USE_PRODUCT_CATEGORIES,
@@ -35,8 +36,9 @@ from src.core.constants import (
     MAX_RESULTS_PER_SOURCE,
     MLRS_GEOTHERMAL_LEASES_URL,
     MLRS_LEASES_PERMITS_EASEMENTS_URL,
-    MLRS_LOCATABLE_NOTICES_URL,
-    MLRS_LOCATABLE_PLANS_URL,
+    MLRS_LOCATABLE_NOTICES_LAYER_ID,
+    MLRS_LOCATABLE_OPERATIONS_URL,
+    MLRS_LOCATABLE_PLANS_LAYER_ID,
     MLRS_OIL_GAS_LEASES_URL,
     MLRS_ROW_URL,
     OPERATIONS_DISPOSITIONS,
@@ -52,74 +54,94 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class SourceSpec:
-    """One fixed BLM ArcGIS source used by the server."""
+    """One fixed BLM ArcGIS source used by the server.
+
+    A source is either one layer that carries every case disposition
+    (``layer_id``) or one service whose layers each hold a single disposition
+    (``disposition_layer_ids``).
+    """
 
     key: str
     title: str
     record_role: str
     service_url: str
-    layer_id: int
     fields: tuple[str, ...]
+    layer_id: int | None = None
+    disposition_layer_ids: tuple[tuple[str, int], ...] = ()
     default_where: str = "1=1"
     source_note: str = ""
 
+    def __post_init__(self) -> None:
+        if (self.layer_id is None) == (not self.disposition_layer_ids):
+            raise ValueError("SourceSpec needs exactly one of layer_id or disposition_layer_ids")
+
+    def layer_id_for(self, disposition: str) -> int:
+        if self.layer_id is not None:
+            return self.layer_id
+        for name, layer_id in self.disposition_layer_ids:
+            if name == disposition:
+                return layer_id
+        raise ValueError(f"{self.title} has no source layer for disposition {disposition!r}")
+
     @property
     def layer_url(self) -> str:
-        return f"{self.service_url}/{self.layer_id}"
+        if self.layer_id is not None:
+            return f"{self.service_url}/{self.layer_id}"
+        return self.service_url
 
 
 ROW_SOURCE = SourceSpec(
-    "right_of_way",
-    "Rights of Way",
-    "authorization",
-    MLRS_ROW_URL,
-    HUB_LAYER_ID,
-    LAND_USE_FIELDS,
+    key="right_of_way",
+    title="Rights of Way",
+    record_role="authorization",
+    service_url=MLRS_ROW_URL,
+    fields=LAND_USE_FIELDS,
+    disposition_layer_ids=CASE_DISPOSITION_LAYER_IDS,
     source_note="MLRS land-use authorization cases classified as rights-of-way.",
 )
 LEASE_PERMIT_EASEMENT_SOURCE = SourceSpec(
-    "lease_permit_easement",
-    "Leases, Permits, and Easements",
-    "authorization",
-    MLRS_LEASES_PERMITS_EASEMENTS_URL,
-    HUB_LAYER_ID,
-    LAND_USE_FIELDS,
+    key="lease_permit_easement",
+    title="Leases, Permits, and Easements",
+    record_role="authorization",
+    service_url=MLRS_LEASES_PERMITS_EASEMENTS_URL,
+    fields=LAND_USE_FIELDS,
+    disposition_layer_ids=CASE_DISPOSITION_LAYER_IDS,
     source_note="MLRS non-ROW land-use authorization cases.",
 )
 LOCATABLE_PLAN_SOURCE = SourceSpec(
-    "locatable_plan_of_operations",
-    "Locatable Plans of Operations",
-    "operational_plan",
-    MLRS_LOCATABLE_PLANS_URL,
-    HUB_LAYER_ID,
-    OPERATIONS_FIELDS,
+    key="locatable_plan_of_operations",
+    title="Locatable Plans of Operations",
+    record_role="operational_plan",
+    service_url=MLRS_LOCATABLE_OPERATIONS_URL,
+    fields=OPERATIONS_FIELDS,
+    layer_id=MLRS_LOCATABLE_PLANS_LAYER_ID,
     source_note="MLRS locatable-mineral plan-level operations with Authorized or Pending disposition.",
 )
 LOCATABLE_NOTICE_SOURCE = SourceSpec(
-    "locatable_notice",
-    "Locatable Notices",
-    "notice",
-    MLRS_LOCATABLE_NOTICES_URL,
-    HUB_LAYER_ID,
-    OPERATIONS_FIELDS,
+    key="locatable_notice",
+    title="Locatable Notices",
+    record_role="notice",
+    service_url=MLRS_LOCATABLE_OPERATIONS_URL,
+    fields=OPERATIONS_FIELDS,
+    layer_id=MLRS_LOCATABLE_NOTICES_LAYER_ID,
     source_note="MLRS locatable-mineral notice-level operations with Authorized or Pending disposition.",
 )
 GEOTHERMAL_SOURCE = SourceSpec(
-    "geothermal_lease",
-    "Geothermal Leases",
-    "mineral_lease",
-    MLRS_GEOTHERMAL_LEASES_URL,
-    HUB_LAYER_ID,
-    ENERGY_LEASE_FIELDS,
+    key="geothermal_lease",
+    title="Geothermal Leases",
+    record_role="mineral_lease",
+    service_url=MLRS_GEOTHERMAL_LEASES_URL,
+    fields=ENERGY_LEASE_FIELDS,
+    disposition_layer_ids=CASE_DISPOSITION_LAYER_IDS,
     source_note="MLRS geothermal lease cases; a lease is not approval for ground-disturbing operations.",
 )
 OIL_GAS_SOURCE = SourceSpec(
-    "oil_and_gas_lease",
-    "Oil and Gas Leases",
-    "mineral_lease",
-    MLRS_OIL_GAS_LEASES_URL,
-    HUB_LAYER_ID,
-    ENERGY_LEASE_FIELDS,
+    key="oil_and_gas_lease",
+    title="Oil and Gas Leases",
+    record_role="mineral_lease",
+    service_url=MLRS_OIL_GAS_LEASES_URL,
+    fields=ENERGY_LEASE_FIELDS,
+    disposition_layer_ids=CASE_DISPOSITION_LAYER_IDS,
     source_note="MLRS oil-and-gas lease cases; a lease is not an approved drilling permit or operating well.",
 )
 
@@ -166,8 +188,6 @@ _DATE_FIELDS = {
     "EFF_DT": "effective_date",
     "EXP_DT": "expiration_date",
     "SALE_DT": "sale_date",
-    "Created": "record_created_at",
-    "Modified": "record_modified_at",
 }
 
 _FIELD_MAP = {
@@ -185,7 +205,6 @@ _FIELD_MAP = {
     "CSE_WIDTH": "recorded_width",
     "CSE_LGTH": "recorded_length",
     "RCRD_ACRS": "source_case_acres",
-    "SRC": "geometry_source",
 }
 
 
@@ -573,6 +592,7 @@ def _query_source(
     prefer_pending_interim: bool = False,
 ) -> dict[str, Any]:
     object_ids_by_disposition: dict[str, list[int]] = {}
+    layer_ids_by_disposition: dict[str, int] = {}
     for disposition in source_dispositions:
         disposition_where = _and_where(
             source.default_where,
@@ -580,9 +600,10 @@ def _query_source(
             f"CSE_DISP = '{_sql_literal(disposition)}'",
         )
         try:
+            layer_id = source.layer_id_for(disposition)
             object_ids_by_disposition[disposition] = ArcGISService.query_object_ids(
                 source.service_url,
-                source.layer_id,
+                layer_id,
                 geometry,
                 where=disposition_where,
                 timeout=QUERY_TIMEOUT_SECONDS,
@@ -590,6 +611,7 @@ def _query_source(
                 max_attempts=QUERY_MAX_ATTEMPTS,
                 service_name=f"BLM MLRS {source.title}",
             )
+            layer_ids_by_disposition[disposition] = layer_id
         except Exception as exc:
             logger.warning("BLM MLRS object-ID query failed for %s (%s)", source.key, type(exc).__name__)
             return _unavailable_source(
@@ -598,25 +620,37 @@ def _query_source(
                 result_offset=result_offset,
             )
 
+    # Each selection is (layer_id, object_id): a disposition-split service needs
+    # the originating layer again to fetch the selected features.
     if prefer_pending_interim:
         preferred_order = ("Pending", "Interim", "Authorized", "Closed")
-        ordered_object_ids = [
-            object_id for disposition in preferred_order for object_id in object_ids_by_disposition.get(disposition, [])
-        ]
+        ordered_selections = list(
+            dict.fromkeys(
+                (layer_ids_by_disposition[disposition], object_id)
+                for disposition in preferred_order
+                for object_id in object_ids_by_disposition.get(disposition, [])
+            )
+        )
     else:
-        ordered_object_ids = sorted(
-            {object_id for disposition_ids in object_ids_by_disposition.values() for object_id in disposition_ids}
+        ordered_selections = sorted(
+            {
+                (layer_ids_by_disposition[disposition], object_id)
+                for disposition, disposition_ids in object_ids_by_disposition.items()
+                for object_id in disposition_ids
+            },
+            key=lambda selection: (selection[1], selection[0]),
         )
 
-    total_matching_feature_count = len(ordered_object_ids)
-    selected_object_ids = ordered_object_ids[result_offset : result_offset + max_results]
-    has_more = result_offset + len(selected_object_ids) < total_matching_feature_count
-    next_result_offset = result_offset + len(selected_object_ids) if has_more else None
+    total_matching_feature_count = len(ordered_selections)
+    selected = ordered_selections[result_offset : result_offset + max_results]
+    selected_object_ids = [object_id for _layer_id, object_id in selected]
+    has_more = result_offset + len(selected) < total_matching_feature_count
+    next_result_offset = result_offset + len(selected) if has_more else None
     matching_counts_by_disposition = {
         disposition: len(object_ids_by_disposition[disposition]) for disposition in source_dispositions
     }
 
-    if not selected_object_ids:
+    if not selected:
         listing_complete = total_matching_feature_count == 0 or result_offset == 0
         return {
             "source_key": source.key,
@@ -643,45 +677,56 @@ def _query_source(
             "warnings": [],
         }
 
-    try:
-        query_result = ArcGISService.query_features(
-            source.service_url,
-            source.layer_id,
-            None,
-            out_fields=",".join(source.fields),
-            return_geometry=False,
-            timeout=QUERY_TIMEOUT_SECONDS,
-            page_size=len(selected_object_ids),
-            max_features=len(selected_object_ids),
-            extra_params={
-                "where": "1=1",
-                "objectIds": ",".join(str(object_id) for object_id in selected_object_ids),
-                "orderByFields": "OBJECTID ASC",
-            },
-            max_attempts=QUERY_MAX_ATTEMPTS,
-            service_name=f"BLM MLRS {source.title}",
-        )
-    except Exception as exc:
-        logger.warning("BLM MLRS selected-feature query failed for %s (%s)", source.key, type(exc).__name__)
-        return _unavailable_source(
-            source,
-            "The BLM source feature query was unavailable; this is not a no-hit finding.",
-            result_offset=result_offset,
-        )
+    selected_by_layer: dict[int, list[int]] = {}
+    for layer_id, object_id in selected:
+        selected_by_layer.setdefault(layer_id, []).append(object_id)
 
-    raw_features = query_result.features
-    if not isinstance(raw_features, list):
-        return _unavailable_source(
-            source,
-            "The BLM source returned malformed feature data.",
-            result_offset=result_offset,
-        )
+    raw_features: list[tuple[int, Any]] = []
+    query_warnings: list[str] = []
+    truncated = False
+    for layer_id, layer_object_ids in selected_by_layer.items():
+        try:
+            query_result = ArcGISService.query_features(
+                source.service_url,
+                layer_id,
+                None,
+                out_fields=",".join(source.fields),
+                return_geometry=False,
+                timeout=QUERY_TIMEOUT_SECONDS,
+                page_size=len(layer_object_ids),
+                max_features=len(layer_object_ids),
+                extra_params={
+                    "where": "1=1",
+                    "objectIds": ",".join(str(object_id) for object_id in layer_object_ids),
+                    "orderByFields": "OBJECTID ASC",
+                },
+                max_attempts=QUERY_MAX_ATTEMPTS,
+                service_name=f"BLM MLRS {source.title}",
+            )
+        except Exception as exc:
+            logger.warning("BLM MLRS selected-feature query failed for %s (%s)", source.key, type(exc).__name__)
+            return _unavailable_source(
+                source,
+                "The BLM source feature query was unavailable; this is not a no-hit finding.",
+                result_offset=result_offset,
+            )
 
-    selected_set = set(selected_object_ids)
-    features_by_object_id: dict[int, dict[str, Any]] = {}
+        layer_features = query_result.features
+        if not isinstance(layer_features, list):
+            return _unavailable_source(
+                source,
+                "The BLM source returned malformed feature data.",
+                result_offset=result_offset,
+            )
+        raw_features.extend((layer_id, feature) for feature in layer_features)
+        query_warnings.extend(query_result.warnings)
+        truncated = truncated or query_result.truncated
+
+    selected_set = set(selected)
+    features_by_selection: dict[tuple[int, int], dict[str, Any]] = {}
     malformed_count = 0
     unexpected_count = 0
-    for feature in raw_features:
+    for layer_id, feature in raw_features:
         if not isinstance(feature, dict) or not isinstance(feature.get("attributes"), dict):
             malformed_count += 1
             continue
@@ -691,19 +736,22 @@ def _query_source(
         except (TypeError, ValueError):
             malformed_count += 1
             continue
-        if object_id not in selected_set:
+        selection = (layer_id, object_id)
+        if selection not in selected_set:
             unexpected_count += 1
             continue
-        if object_id in features_by_object_id:
+        if selection in features_by_selection:
             malformed_count += 1
             continue
-        features_by_object_id[object_id] = feature
+        features_by_selection[selection] = feature
 
-    missing_object_ids = [object_id for object_id in selected_object_ids if object_id not in features_by_object_id]
+    missing_object_ids = [
+        object_id for layer_id, object_id in selected if (layer_id, object_id) not in features_by_selection
+    ]
     records: list[dict[str, Any]] = []
     date_issue_count = 0
-    for object_id in selected_object_ids:
-        feature = features_by_object_id.get(object_id)
+    for selection in selected:
+        feature = features_by_selection.get(selection)
         if feature is None:
             continue
         record = _parse_record(feature["attributes"], source)
@@ -718,7 +766,7 @@ def _query_source(
         records.append(record)
 
     collapsed = _collapse_records(records)
-    warnings = [warning for warning in query_result.warnings if "feature safety cap" not in warning.lower()]
+    warnings = [warning for warning in query_warnings if "feature safety cap" not in warning.lower()]
     if malformed_count:
         warnings.append(f"Skipped {malformed_count} malformed or unidentifiable source feature(s).")
     if date_issue_count:
@@ -728,16 +776,16 @@ def _query_source(
     if missing_object_ids:
         warnings.append(f"The source omitted {len(missing_object_ids)} selected object ID(s).")
 
-    if selected_object_ids and not collapsed:
+    if selected and not collapsed:
         retrieval_status = "unavailable"
         warnings.append("No usable case records remained after validation; this is not a no-hit finding.")
-    elif malformed_count or unexpected_count or missing_object_ids or query_result.warnings or query_result.truncated:
+    elif malformed_count or unexpected_count or missing_object_ids or query_warnings or truncated:
         retrieval_status = "degraded"
     else:
         retrieval_status = "ok"
 
     listing_complete = (
-        retrieval_status == "ok" and result_offset == 0 and not has_more and len(records) == len(selected_object_ids)
+        retrieval_status == "ok" and result_offset == 0 and not has_more and len(records) == len(selected)
     )
 
     return {
@@ -751,7 +799,7 @@ def _query_source(
         "result_offset": result_offset,
         "total_matching_feature_count": total_matching_feature_count,
         "matching_counts_by_disposition": matching_counts_by_disposition,
-        "selected_object_id_count": len(selected_object_ids),
+        "selected_object_id_count": len(selected),
         "selected_object_ids": selected_object_ids,
         "fetched_feature_count": len(raw_features),
         "raw_feature_count": len(raw_features),
@@ -910,8 +958,6 @@ def _parse_epoch_millis(
             quality = "historic"
         else:
             quality = "plausible"
-    elif field_name in {"record_created_at", "record_modified_at"} and parsed > now + timedelta(days=7):
-        quality = "implausible_future"
     elif parsed > now + timedelta(days=366):
         quality = "implausible_future"
     elif parsed > now:
@@ -1128,8 +1174,6 @@ def _format_record(record: dict[str, Any]) -> str:
         ("effective_date", "effective date"),
         ("expiration_date", "expiration date"),
         ("sale_date", "sale date"),
-        ("record_created_at", "source created"),
-        ("record_modified_at", "source modified"),
     ):
         if record.get(field):
             date_quality = record.get("date_quality", {}).get(field)

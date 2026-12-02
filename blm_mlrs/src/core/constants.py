@@ -1,19 +1,37 @@
-"""Verified public BLM MLRS/NLSDB ArcGIS service definitions."""
+"""Verified public BLM MLRS/NLSDB ArcGIS service definitions.
+
+BLM retired the ``gis.blm.gov/nlsdb`` HUB feature services in late 2026. The
+replacement MapServer layers on ``nlsdbpubgis.blm.gov`` were verified
+anonymously on 2026-12-02. The land-use and lease services publish one layer
+per case disposition; the locatable-operations service publishes one layer for
+plans and one for notices, each carrying every disposition.
+"""
 
 from __future__ import annotations
 
-BLM_NLSDB_ROOT = "https://gis.blm.gov/nlsdb/rest/services"
+BLM_NLSDB_ROOT = "https://nlsdbpubgis.blm.gov/arcgis/rest/services"
 BLM_MLRS_RESEARCH_MAP_URL = "https://mlrs.blm.gov/s/research-map"
 BLM_MLRS_REPORTS_URL = "https://reports.blm.gov/reports/mlrs"
 
-MLRS_ROW_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_LUA_ROW/FeatureServer"
-MLRS_LEASES_PERMITS_EASEMENTS_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_LUA_Leases_Permits_Esmts/FeatureServer"
-MLRS_LOCATABLE_PLANS_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_Locatable_Plans_Of_Operations/FeatureServer"
-MLRS_LOCATABLE_NOTICES_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_Locatable_Notices/FeatureServer"
-MLRS_GEOTHERMAL_LEASES_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_Geothermal_Leases/FeatureServer"
-MLRS_OIL_GAS_LEASES_URL = f"{BLM_NLSDB_ROOT}/HUB/BLM_Natl_MLRS_Oil_and_Gas_Leases/FeatureServer"
+MLRS_ROW_URL = f"{BLM_NLSDB_ROOT}/Land_Use_Authorizations/Rights_of_Way_Case_Disp/MapServer"
+MLRS_LEASES_PERMITS_EASEMENTS_URL = (
+    f"{BLM_NLSDB_ROOT}/Land_Use_Authorizations/LUA_Leases_Permits_Esmts_Case_Disp/MapServer"
+)
+MLRS_LOCATABLE_OPERATIONS_URL = f"{BLM_NLSDB_ROOT}/Solid_Minerals/Locatables_Auth_Operations/MapServer"
+MLRS_GEOTHERMAL_LEASES_URL = f"{BLM_NLSDB_ROOT}/Fluid_Minerals/Geothermal_Leases_Case_Disp/MapServer"
+MLRS_OIL_GAS_LEASES_URL = f"{BLM_NLSDB_ROOT}/Fluid_Minerals/Oil_Gas_Leases_Case_Disp/MapServer"
 
-HUB_LAYER_ID = 0
+# Locatable plans and notices are two layers of one service.
+MLRS_LOCATABLE_PLANS_LAYER_ID = 0
+MLRS_LOCATABLE_NOTICES_LAYER_ID = 1
+
+# The land-use and lease services publish one layer per case disposition.
+CASE_DISPOSITION_LAYER_IDS = (
+    ("Authorized", 0),
+    ("Pending", 1),
+    ("Interim", 2),
+    ("Closed", 3),
+)
 
 COMMON_CASE_FIELDS = (
     "OBJECTID",
@@ -27,10 +45,7 @@ COMMON_CASE_FIELDS = (
     "ADMIN_STATE",
     "GEO_STATE",
     "RCRD_ACRS",
-    "SRC",
     "QLTY",
-    "Created",
-    "Modified",
 )
 
 LAND_USE_FIELDS = COMMON_CASE_FIELDS + (
@@ -62,10 +77,7 @@ ENERGY_LEASE_FIELDS = (
     "ADMIN_STATE",
     "GEO_STATE",
     "RCRD_ACRS",
-    "SRC",
     "QLTY",
-    "Created",
-    "Modified",
 )
 
 AUTHORIZATION_DISPOSITIONS = ("Authorized", "Pending", "Interim", "Closed")

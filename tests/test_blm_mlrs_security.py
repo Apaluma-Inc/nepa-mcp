@@ -55,7 +55,8 @@ def test_pagination_bounds_are_enforced():
 
 def test_only_fixed_public_blm_endpoints_are_present():
     constants = (SERVER_DIR / "src" / "core" / "constants.py").read_text(encoding="utf-8")
-    assert "https://gis.blm.gov/nlsdb/rest/services" in constants
+    assert "https://nlsdbpubgis.blm.gov/arcgis/rest/services" in constants
+    assert "https://gis.blm.gov/nlsdb" not in constants
     assert "http://" not in constants
     for forbidden in ("API_KEY", "PASSWORD", "SECRET", "TOKEN"):
         assert forbidden not in constants
